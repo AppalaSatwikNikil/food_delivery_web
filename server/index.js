@@ -37,6 +37,29 @@ app.use('/api/recommendations', recommendationRoutes);
 app.get('/', (req, res) => {
     res.send('Smart Food Backend is Running!');
 });
+
+// DEBUG: Test Supabase connection
+app.get('/api/debug-supabase', async (req, res) => {
+    const url = process.env.SUPABASE_URL;
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!url || !key) {
+        return res.status(500).json({
+            status: 'MISSING_ENV',
+            message: 'SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY is not set on this server.',
+            has_url: !!url,
+            has_key: !!key,
+        });
+    }
+    try {
+        const { data, error } = await supabase.from('users').select('id').limit(1);
+        if (error) {
+            return res.status(500).json({ status: 'SUPABASE_ERROR', error: error.message, code: error.code });
+        }
+        res.json({ status: 'OK', message: 'Supabase is connected!', rowsFetched: data?.length ?? 0 });
+    } catch (e) {
+        res.status(500).json({ status: 'EXCEPTION', error: e.message });
+    }
+});
 console.log('Chat Routes Registered at /api/chat');
 
 // --- AUTH ROUTES (Inline Refactor) ---
@@ -46,12 +69,12 @@ app.post('/api/auth/register', async (req, res) => {
     try {
         const { name, email, password } = req.body;
 
-        // Check if user exists
+        // Check if user exists - use maybeSingle() to avoid PGRST116 error
         const { data: existingUser } = await supabase
             .from('users')
             .select('id')
-            .eq('email', email)
-            .single();
+            .eq('email', email.toLowerCase())
+            .maybeSingle();
 
         if (existingUser) {
             return res.status(400).json({ message: 'User already exists' });
@@ -91,23 +114,25 @@ app.post('/api/auth/login', async (req, res) => {
             return res.status(400).json({ message: 'Email and password are required' });
         }
 
+        // Use maybeSingle() so "no rows" returns null instead of an error
         const { data: user, error } = await supabase
             .from('users')
             .select('*')
-            .eq('email', email)
-            .single();
+            .eq('email', email.toLowerCase())
+            .maybeSingle();
 
         if (error) {
-            console.error('Supabase Login Error:', error);
-            // PGRST116 means no rows returned
-            if (error.code === 'PGRST116') {
-                return res.status(400).json({ message: 'User not found' });
-            }
-            return res.status(500).json({ message: 'Database error', error: error.message });
+            console.error('Supabase Login Error code:', error.code, '| message:', error.message);
+            return res.status(500).json({ message: 'Database error', error: error.message, code: error.code });
         }
 
         if (!user) {
             return res.status(400).json({ message: 'User not found' });
+        }
+
+        // If user signed up via Google/Firebase they may not have a local password
+        if (!user.password) {
+            return res.status(400).json({ message: 'This account uses social login. Please use Google Sign-In.' });
         }
 
         if (user.password !== password) {
@@ -304,13 +329,13 @@ app.get('/api/debug-last-order', async (req, res) => {
 app.get('/api/debug-smtp', async (req, res) => {
     try {
         const nodemailer = require('nodemailer');
-        
+
         const user = process.env.SMTP_USER || process.env.EMAIL_USER;
         const pass = process.env.SMTP_PASS || process.env.EMAIL_PASS;
 
         if (!user || !pass) {
-            return res.json({ 
-                status: 'ERROR', 
+            return res.json({
+                status: 'ERROR',
                 message: 'SMTP variables are missing from Render Dashboard',
                 vars_found: { has_user: !!user, has_pass: !!pass }
             });
