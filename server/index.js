@@ -123,7 +123,7 @@ app.post('/api/auth/login', async (req, res) => {
 
         if (error) {
             console.error('Supabase Login Error code:', error.code, '| message:', error.message);
-            return res.status(500).json({ message: 'Database error', error: error.message, code: error.code });
+            return res.status(500).json({ message: `Database Error: ${error.message}`, error: error.message, code: error.code });
         }
 
         if (!user) {
